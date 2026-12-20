@@ -1,0 +1,28 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+
+title Банк «Стандарт». Передача ставок в кол-центры. Диаграмма контекста
+
+Person(client, "Клиент", "Звонит уточнить условия депозита")
+Person(cc_op, "Оператор кол-центра банка")
+Person(pcc_op, "Оператор партнерского кол-центра")
+Person(dep, "Менеджер депозитов", "Ведет ставки в АБС")
+Person(it, "Дежурный IT", "Разбирает сбои доставки файла")
+
+System(abs, "АБС", "Ставки по депозитам")
+System(kafka, "Kafka", "Топик deposit.rates")
+System(export, "Rates Export Service", "Выгрузка ставок в файл для партнера")
+System(cc, "Система кол-центра банка", "Модуль ставок для операторов")
+System_Ext(pcc, "Система партнерского кол-центра", "Принимает файлы по SFTP")
+
+Rel(dep, abs, "Меняет ставки")
+Rel(abs, kafka, "Ставки через АБС Adapter (из Task3)")
+Rel(kafka, cc, "deposit.rates")
+Rel(kafka, export, "deposit.rates")
+Rel(export, pcc, "Файл ставок CSV", "SFTP")
+Rel(export, it, "Оповещение при сбое доставки", "Email, мониторинг")
+Rel(client, cc_op, "Звонит")
+Rel(client, pcc_op, "Звонит")
+Rel(cc_op, cc, "Смотрит текущие ставки")
+Rel(pcc_op, pcc, "Смотрит текущие ставки")
+@enduml
