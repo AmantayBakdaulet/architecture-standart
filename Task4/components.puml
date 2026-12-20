@@ -1,0 +1,47 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+title Банк «Стандарт». Передача ставок в кол-центры. Диаграмма компонентов
+
+Person(cc_op, "Оператор кол-центра банка")
+Person(it, "Дежурный IT")
+ContainerQueue(kafka, "Kafka", "Kafka", "Топик deposit.rates, ставки публикует АБС Adapter")
+System_Ext(pcc, "Система партнерского кол-центра", "SFTP сервер партнера")
+System(monitoring, "Мониторинг банка", "Алерты дежурным")
+
+Container_Boundary(cc_b, "Система кол-центра банка, новый модуль ставок (Java Spring Boot, React.js)") {
+  Component(cc_consumer, "Rates Consumer", "Spring Kafka", "Читает deposit.rates, своя consumer group")
+  Component(cc_repo, "Rates Repository", "Spring Data JPA", "Хранит актуальные ставки и дату обновления")
+  ComponentDb(cc_db, "Таблица ставок", "PostgreSQL системы кол-центра")
+  Component(cc_api, "Rates API", "Spring Web, REST", "GET /rates для интерфейса оператора")
+  Component(cc_widget, "Виджет «Ставки по депозитам»", "React.js", "Ставки и время обновления в карточке звонка")
+}
+
+Container_Boundary(exp_b, "Rates Export Service (Java 17, Spring Boot)") {
+  Component(exp_consumer, "Rates Consumer", "Spring Kafka", "Читает deposit.rates, своя consumer group")
+  ComponentDb(exp_db, "Export DB", "PostgreSQL", "Последние ставки и журнал выгрузок")
+  Component(builder, "File Builder", "Java", "Собирает CSV в UTF-8: депозит, срок, сумма, ставка, дата действия. Пишет контрольную сумму")
+  Component(scheduler, "Scheduler", "Spring Scheduling", "Выгрузка при изменении ставок и каждый день в 08:00")
+  Component(sftp, "SFTP Client", "Apache MINA SSHD", "Загружает файл на SFTP партнера, повтор при ошибке")
+  Component(log, "Delivery Log", "Java", "Статус каждой выгрузки, метрики для мониторинга")
+}
+
+Rel(kafka, cc_consumer, "deposit.rates")
+Rel(cc_consumer, cc_repo, "Сохранить ставки")
+Rel(cc_repo, cc_db, "SQL")
+Rel(cc_api, cc_repo, "Читает ставки")
+Rel(cc_widget, cc_api, "REST")
+Rel(cc_op, cc_widget, "Смотрит ставки во время звонка")
+
+Rel(kafka, exp_consumer, "deposit.rates")
+Rel(exp_consumer, exp_db, "Сохранить ставки")
+Rel(exp_consumer, scheduler, "Ставки изменились")
+Rel(scheduler, builder, "Собрать файл")
+Rel(builder, exp_db, "Читает ставки")
+Rel(scheduler, sftp, "Отправить файл")
+Rel(sftp, pcc, "rates_ГГГГММДД_ЧЧММ.csv и .sha256", "SFTP")
+Rel(sftp, log, "Результат отправки")
+Rel(log, exp_db, "Журнал")
+Rel(log, monitoring, "Метрики и алерт при ошибке")
+Rel(monitoring, it, "Оповещение")
+@enduml
