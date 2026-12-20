@@ -1,0 +1,55 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+title Банк «Стандарт». Открытие депозитов онлайн (MVP). Диаграмма контейнеров
+
+Person(client, "Клиент")
+Person(cc_op, "Оператор кол-центра")
+Person(dep, "Менеджер депозитов")
+Person(cred, "Менеджер кредитов")
+
+System(site, "Сайт", "PHP, React.js")
+System(cc, "Система кол-центра", "Java Spring Boot, PostgreSQL. Новый модуль приема заявок из Kafka")
+System(sms, "СМС-шлюз", "")
+System_Ext(tel, "Телеком-оператор", "")
+
+System_Boundary(ib_b, "Интернет-банк (2 ЦОД)") {
+  Container(ib_web, "Интернет-банк (монолит)", "ASP.NET MVC 4.5, платформа подрядчика", "Новые страницы: депозиты, заявка, статус. Авторизация клиента остается здесь")
+  Container(gw, "API Gateway", "YARP, .NET 8", "Единая точка входа к новым сервисам, TLS, балансировка")
+  Container(dep_svc, "Deposit Service", ".NET 8, ASP.NET Core", "Список депозитов и ставок, персональные ставки, прием заявок, статусы")
+  ContainerDb(dep_db, "Deposit DB", "MS SQL, Always On", "Копия ставок и персональных предложений, заявки, статусы, outbox")
+  Container(ntf_svc, "Notification Service", ".NET 8, ASP.NET Core", "СМС-коды подтверждения и СМС о статусе заявки")
+  ContainerDb(ntf_db, "Notification DB", "MS SQL", "Коды подтверждения, журнал отправки")
+}
+
+ContainerQueue(kafka, "Kafka", "Kafka, кластер в 2 ЦОД", "Топики: deposit.rates, deposit.offers, deposit.applications, deposit.status, deposit.leads")
+
+System_Boundary(abs_b, "АБС") {
+  Container(abs_ui, "АБС клиент", "Delphi", "Новые экраны: ставки (роли депозитов и кредитов раздельно), заявки на депозит")
+  ContainerDb(abs_db, "АБС БД", "Oracle, PL/SQL", "Новые таблицы ставок и заявок, процедуры согласования ставки, outbox таблица событий")
+  Container(abs_adapter, "АБС Adapter", "Java 17, Spring Boot", "Читает заявки из Kafka и пишет в АБС процедурами. Публикует ставки, предложения и статусы из outbox")
+}
+
+Rel(client, site, "Ставки, заявка", "HTTPS")
+Rel(client, ib_web, "Депозиты, заявка, статус", "HTTPS")
+Rel(site, gw, "GET ставки, POST заявка (лид)", "HTTPS, REST")
+Rel(ib_web, gw, "Депозиты, ставки, заявка, подтверждение кода, статус", "HTTPS, REST")
+Rel(gw, dep_svc, "REST")
+Rel(gw, ntf_svc, "Запрос и проверка СМС-кода", "REST")
+Rel(dep_svc, dep_db, "Чтение и запись", "SQL")
+Rel(dep_svc, ntf_svc, "Проверка кода по заявке", "REST")
+Rel(dep_svc, kafka, "Пишет deposit.applications, deposit.leads. Читает deposit.rates, deposit.offers, deposit.status")
+Rel(ntf_svc, ntf_db, "SQL")
+Rel(ntf_svc, kafka, "Читает deposit.status")
+Rel(ntf_svc, sms, "Отправка СМС", "HTTPS")
+Rel(sms, tel, "СМС")
+
+Rel(kafka, cc, "deposit.leads")
+Rel(cc_op, cc, "Звонит клиенту по заявке")
+
+Rel(abs_adapter, kafka, "Читает deposit.applications. Пишет deposit.rates, deposit.offers, deposit.status")
+Rel(abs_adapter, abs_db, "Вызов процедур, чтение outbox", "JDBC")
+Rel(dep, abs_ui, "Ставки, обработка заявок, открытие депозита")
+Rel(cred, abs_ui, "Данные о кредитном риске для ставок")
+Rel(abs_ui, abs_db, "SQL, PL/SQL")
+@enduml
