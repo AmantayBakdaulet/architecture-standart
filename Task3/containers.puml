@@ -12,14 +12,22 @@ System(site, "Сайт", "PHP, React.js")
 System(cc, "Система кол-центра", "Java Spring Boot, PostgreSQL. Новый модуль приема заявок из Kafka")
 System(sms, "СМС-шлюз", "")
 System_Ext(tel, "Телеком-оператор", "")
+System(gslb, "Глобальный балансировщик (GSLB)", "DNS и проверка доступности. Направляет клиента в живой ЦОД")
 
-System_Boundary(ib_b, "Интернет-банк (2 ЦОД)") {
-  Container(ib_web, "Интернет-банк (монолит)", "ASP.NET MVC 4.5, платформа подрядчика", "Новые страницы: депозиты, заявка, статус. Авторизация клиента остается здесь")
-  Container(gw, "API Gateway", "YARP, .NET 8", "Единая точка входа к новым сервисам, TLS, балансировка")
-  Container(dep_svc, "Deposit Service", ".NET 8, ASP.NET Core", "Список депозитов и ставок, персональные ставки, прием заявок, статусы")
-  ContainerDb(dep_db, "Deposit DB", "MS SQL, Always On", "Копия ставок и персональных предложений, заявки, статусы, outbox")
-  Container(ntf_svc, "Notification Service", ".NET 8, ASP.NET Core", "СМС-коды подтверждения и СМС о статусе заявки")
-  ContainerDb(ntf_db, "Notification DB", "MS SQL", "Коды подтверждения, журнал отправки")
+System_Boundary(ib_mono_b, "Интернет-банк, монолит (основной ЦОД, перенос в 2 ЦОД на этапе 2, T27)") {
+  Container(ib_web, "Интернет-банк (монолит)", "ASP.NET MVC 4.5, платформа подрядчика", "Платежи, текущие счета. Основной вход клиента. В меню ссылка на раздел «Депозиты»")
+  ContainerDb(ib_db, "БД интернет-банка", "MS SQL", "Клиенты, логины, хэши паролей, телефоны")
+}
+
+System_Boundary(ib_b, "Новые сервисы интернет-банка (2 ЦОД, оба активны)") {
+  Container(dep_web, "Deposit Web", "React.js SPA", "Раздел «Депозиты»: ставки, заявка, СМС код, статус. Работает без монолита")
+  Container(auth, "Auth Service", ".NET 8, OpenIddict", "Вход по логину, паролю и СМС-коду. SSO из монолита. Выдает JWT")
+  ContainerDb(auth_db, "Auth DB", "MS SQL, Always On", "Реплика только для чтения: учетные данные клиентов из БД интернет-банка, сессии")
+  Container(gw, "API Gateway", "YARP, .NET 8", "Единая точка входа к новым сервисам, TLS, проверка JWT, балансировка")
+  Container(dep_svc, "Deposit Service", ".NET 8, ASP.NET Core", "Список депозитов и ставок, персональные ставки, счета клиента, заявки, статусы")
+  ContainerDb(dep_db, "Deposit DB", "MS SQL, Always On", "Копия ставок, предложений и счетов клиентов, заявки, статусы, outbox")
+  Container(ntf_svc, "Notification Service", ".NET 8, ASP.NET Core", "Отправка и проверка СМС-кодов, СМС о статусе заявки")
+  ContainerDb(ntf_db, "Notification DB", "MS SQL, Always On", "Коды подтверждения, журнал отправки")
 }
 
 ContainerQueue(kafka, "Kafka", "Kafka, кластер в 2 ЦОД", "Топики: deposit.rates, deposit.offers, deposit.applications, deposit.status, deposit.leads")
@@ -27,18 +35,25 @@ ContainerQueue(kafka, "Kafka", "Kafka, кластер в 2 ЦОД", "Топик�
 System_Boundary(abs_b, "АБС") {
   Container(abs_ui, "АБС клиент", "Delphi", "Новые экраны: ставки (роли депозитов и кредитов раздельно), заявки на депозит")
   ContainerDb(abs_db, "АБС БД", "Oracle, PL/SQL", "Новые таблицы ставок и заявок, процедуры согласования ставки, outbox таблица событий")
-  Container(abs_adapter, "АБС Adapter", "Java 17, Spring Boot", "Читает заявки из Kafka и пишет в АБС процедурами. Публикует ставки, предложения и статусы из outbox")
+  Container(abs_adapter, "АБС Adapter", "Java 17, Spring Boot", "Читает заявки из Kafka и пишет в АБС процедурами. Публикует ставки, предложения, счета и статусы из outbox")
 }
 
-Rel(client, site, "Ставки, заявка", "HTTPS")
-Rel(client, ib_web, "Депозиты, заявка, статус", "HTTPS")
+Rel(client, gslb, "ib.bank, ib.bank/deposits", "HTTPS")
+Rel(gslb, ib_web, "Обычный режим")
+Rel(gslb, dep_web, "Всегда, в оба ЦОД. При отказе основного ЦОД вход в депозиты только здесь")
+Rel(ib_web, ib_db, "SQL")
+Rel(ib_web, auth, "SSO: одноразовый код для перехода в «Депозиты»", "HTTPS, REST")
+Rel(ib_db, auth_db, "Репликация учетных данных", "MS SQL, асинхронно")
+
+Rel(dep_web, auth, "Вход (OIDC): логин, пароль, СМС-код", "HTTPS")
+Rel(auth, auth_db, "Проверка логина и пароля", "SQL")
+Rel(auth, ntf_svc, "Отправка и проверка СМС-кода входа", "REST")
+Rel(dep_web, gw, "Депозиты, ставки, заявка, код подтверждения, статус. JWT", "HTTPS, REST")
 Rel(site, gw, "GET ставки, POST заявка (лид)", "HTTPS, REST")
-Rel(ib_web, gw, "Депозиты, ставки, заявка, подтверждение кода, статус", "HTTPS, REST")
 Rel(gw, dep_svc, "REST")
-Rel(gw, ntf_svc, "Запрос и проверка СМС-кода", "REST")
 Rel(dep_svc, dep_db, "Чтение и запись", "SQL")
-Rel(dep_svc, ntf_svc, "Проверка кода по заявке", "REST")
-Rel(dep_svc, kafka, "Пишет deposit.applications, deposit.leads. Читает deposit.rates, deposit.offers, deposit.status")
+Rel(dep_svc, ntf_svc, "Отправить СМС-код по заявке, проверить СМС-код по заявке", "REST")
+Rel(dep_svc, kafka, "Пишет deposit.applications, deposit.leads (из outbox). Читает deposit.rates, deposit.offers, deposit.status")
 Rel(ntf_svc, ntf_db, "SQL")
 Rel(ntf_svc, kafka, "Читает deposit.status")
 Rel(ntf_svc, sms, "Отправка СМС", "HTTPS")
